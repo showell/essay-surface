@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,11 +200,129 @@ func TestFeedbackBodyStoredVerbatim(t *testing.T) {
 	}
 }
 
-func TestFeedbackOnlyPostAndOnlyItsPath(t *testing.T) {
+// getFeedback asks for the records as postFeedback posts, and decodes the
+// answer strictly when it is a 200. Gives the answer and the records.
+func getFeedback(t *testing.T, h http.Handler, key string) (*httptest.ResponseRecorder, []map[string]string) {
+	t.Helper()
+	rec := postFeedback(h, "GET", key, "")
+	if rec.Code != http.StatusOK {
+		return rec, nil
+	}
+	var got []map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("not a JSON array of strings: %v: %q", err, rec.Body.String())
+	}
+	if got == nil {
+		t.Fatalf("no records must be [], got %q", rec.Body.String())
+	}
+	for _, r := range got {
+		if len(r) != 2 || r["time"] == "" {
+			t.Fatalf("a record is {time, body} alone: %v", r)
+		}
+		if _, ok := r["body"]; !ok {
+			t.Fatalf("a record without its body: %v", r)
+		}
+	}
+	return rec, got
+}
+
+func TestFeedbackGetGivesTheRecordsVerbatim(t *testing.T) {
+	h, _, _ := testFeedback(t)
+	// No file yet: an empty array.
+	rec, got := getFeedback(t, h, testKey)
+	if rec.Code != http.StatusOK || len(got) != 0 || rec.Header().Get(leftOutHeader) != "0" {
+		t.Fatalf("no records: got %d %q, left out %q", rec.Code, rec.Body.String(), rec.Header().Get(leftOutHeader))
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers: %q, %q", ct, rec.Header().Get("Cache-Control"))
+	}
+	bodies := []string{
+		`{"card":"xmas","movie_time":12.5,"text":"the cat\nframes <b>the</b> dog & tree"}`,
+		"not json, \"quoted\"",
+		"",
+	}
+	for _, b := range bodies {
+		postFeedback(h, "POST", testKey, b)
+	}
+	rec, got = getFeedback(t, h, testKey)
+	if len(got) != len(bodies) {
+		t.Fatalf("%d records for %d posts", len(got), len(bodies))
+	}
+	for i, b := range bodies {
+		if got[i]["body"] != b {
+			t.Errorf("record %d: %q, sent %q", i, got[i]["body"], b)
+		}
+	}
+	// The user agent stays in the file, never in the answer, and < > & go
+	// out as they came.
+	if strings.Contains(rec.Body.String(), "TestBrowser") || !strings.Contains(rec.Body.String(), "<b>the</b> dog & tree") {
+		t.Fatalf("answer: %s", rec.Body.String())
+	}
+}
+
+func TestFeedbackGetKeyWrongOrMissingIsRefused(t *testing.T) {
+	h, keyFile, _ := testFeedback(t)
+	postFeedback(h, "POST", testKey, "a secret note")
+	for _, key := range []string{"", "wrong", testKey[1:]} {
+		rec := postFeedback(h, "GET", key, "")
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "secret") {
+			t.Errorf("key %q: got %d %q", key, rec.Code, rec.Body.String())
+		}
+	}
+	os.Chmod(keyFile, 0o644)
+	if rec := postFeedback(h, "GET", testKey, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("a key file open to others: got %d", rec.Code)
+	}
+}
+
+func TestFeedbackGetIsCappedToTheNewest(t *testing.T) {
 	h, _, records := testFeedback(t)
-	for _, m := range []string{"GET", "PUT", "OPTIONS", "DELETE"} {
+	// More records than the cap, written straight to the file.
+	f := &feedback{records: records}
+	extra := 7
+	for i := 0; i < maxFeedbackRecords+extra; i++ {
+		if err := f.append(FeedbackRecord{Time: "t", Body: fmt.Sprint(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, got := getFeedback(t, h, testKey)
+	if len(got) != maxFeedbackRecords || got[0]["body"] != fmt.Sprint(extra) || got[len(got)-1]["body"] != fmt.Sprint(maxFeedbackRecords+extra-1) {
+		t.Fatalf("%d records, first %q", len(got), got[0]["body"])
+	}
+	if rec.Header().Get(leftOutHeader) != fmt.Sprint(extra) {
+		t.Fatalf("left out: %q", rec.Header().Get(leftOutHeader))
+	}
+
+	// The bytes cap: big bodies past it leave the older out, but the newest
+	// always goes.
+	os.Remove(records)
+	big := strings.Repeat("x", maxFeedback)
+	n := maxFeedbackBytes/maxFeedback + 3
+	for i := 0; i < n; i++ {
+		f.append(FeedbackRecord{Time: "t", Body: big})
+	}
+	rec, got = getFeedback(t, h, testKey)
+	if len(got) != maxFeedbackBytes/maxFeedback || rec.Header().Get(leftOutHeader) != "3" {
+		t.Fatalf("bytes cap: %d records, left out %q", len(got), rec.Header().Get(leftOutHeader))
+	}
+}
+
+func TestFeedbackGetOfABrokenFileIsA500(t *testing.T) {
+	h, _, records := testFeedback(t)
+	postFeedback(h, "POST", testKey, "fine")
+	out, _ := os.OpenFile(records, os.O_WRONLY|os.O_APPEND, 0o644)
+	out.WriteString("{not a record\n")
+	out.Close()
+	if rec := postFeedback(h, "GET", testKey, ""); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "fine") {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFeedbackOnlyGetPostAndOnlyItsPath(t *testing.T) {
+	h, _, records := testFeedback(t)
+	for _, m := range []string{"HEAD", "PUT", "OPTIONS", "DELETE"} {
 		rec := postFeedback(h, m, testKey, "x")
-		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" {
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, POST" {
 			t.Errorf("%s: got %d, Allow %q", m, rec.Code, rec.Header().Get("Allow"))
 		}
 	}
