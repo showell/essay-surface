@@ -410,6 +410,8 @@ func main() {
 	bookList := flag.String("books", "", "the file naming the books under review, `<book> <absolute folder>` a line (books.go)")
 	bookReplies := flag.String("book-replies", "", "the folder of the books' replies (default: book-replies beside the notes folder)")
 	accountsDir := flag.String("accounts", "", "the folder of accounts, which every page then needs (needed to listen past loopback; see accounts.go)")
+	directorKey := flag.String("director-key", "", "the file holding the director key for POST /animation_feedback (default: director_key beside the notes folder; feedback.go)")
+	feedbackFile := flag.String("animation-feedback", "", "the file each POST /animation_feedback is appended to (default: feedback/animation_feedback.jsonl beside the notes folder)")
 	flag.Parse()
 	if err := checkOpen(*addr, *accountsDir); err != nil {
 		log.Fatal(err)
@@ -461,6 +463,16 @@ func main() {
 		h = gate.wrap(h)
 		log.Printf("accounts: %d, in %s; loopback needs none", gate.count(), *accountsDir)
 	}
+	data := filepath.Dir(filepath.Clean(*dir))
+	if *directorKey == "" {
+		*directorKey = filepath.Join(data, "director_key")
+	}
+	if *feedbackFile == "" {
+		*feedbackFile = filepath.Join(data, "feedback", "animation_feedback.jsonl")
+	}
+	fb := &feedback{keyFile: *directorKey, records: *feedbackFile}
+	h = fb.wrap(h)
+	log.Print(fb.describe())
 	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		served.Add(1)
 		h.ServeHTTP(w, r)
