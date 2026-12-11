@@ -112,15 +112,14 @@ func TestFeedbackKeyFileMissingOrUnfitRefusesEveryPost(t *testing.T) {
 	unfit := map[string]func(){
 		"missing":       func() { os.Remove(keyFile) },
 		"empty":         func() { os.WriteFile(keyFile, []byte("\n"), 0o600) },
-		"short":         func() { os.WriteFile(keyFile, []byte("short-key\n"), 0o600) },
+		"blank":         func() { os.WriteFile(keyFile, []byte("  \t\n"), 0o600) },
 		"open to group": func() { os.WriteFile(keyFile, []byte(testKey), 0o600); os.Chmod(keyFile, 0o640) },
 	}
 	for name, spoil := range unfit {
 		os.Remove(keyFile)
 		spoil()
-		// The right key, and the file's own (empty or short) contents, are
-		// both refused.
-		for _, key := range []string{testKey, "short-key"} {
+		// The right key, and a blank one like the file's, are both refused.
+		for _, key := range []string{testKey, " "} {
 			if rec := postFeedback(h, "POST", key, "kept?"); rec.Code != http.StatusForbidden {
 				t.Errorf("key file %s, key %q: got %d", name, key, rec.Code)
 			}
@@ -135,6 +134,14 @@ func TestFeedbackKeyFileMissingOrUnfitRefusesEveryPost(t *testing.T) {
 	os.WriteFile(keyFile, []byte(testKey), 0o600)
 	if rec := postFeedback(h, "POST", testKey, "back"); rec.Code != http.StatusNoContent {
 		t.Fatalf("with the key file back: got %d", rec.Code)
+	}
+	// A short key is the owner's choice, and is taken.
+	os.WriteFile(keyFile, []byte("elf\n"), 0o600)
+	if rec := postFeedback(h, "POST", "elf", "short"); rec.Code != http.StatusNoContent {
+		t.Fatalf("a short key: got %d", rec.Code)
+	}
+	if rec := postFeedback(h, "POST", "el", "short"); rec.Code != http.StatusForbidden {
+		t.Fatalf("a short key's prefix: got %d", rec.Code)
 	}
 }
 

@@ -5,7 +5,7 @@ package main
 // director mode sends it from its own site, through that site's proxy, so
 // the post carries no log-in: a director key in the X-Director-Key header is
 // the guard. The key lives in a file outside every repo, read on each post;
-// a missing, unreadable, short or loosely held key file refuses every post.
+// a missing, unreadable, empty or loosely held key file refuses every post.
 //
 // No Origin check: the key is a header no form can set, so a page on
 // another site could send it only after a CORS preflight, which this server
@@ -34,10 +34,6 @@ const directorKeyHeader = "X-Director-Key"
 
 // maxFeedback is the largest body a post may have, in bytes.
 const maxFeedback = 64 * 1024
-
-// minDirectorKey is the shortest key the server accepts, in bytes; a shorter
-// one refuses every post, as a missing one does.
-const minDirectorKey = 16
 
 // A FeedbackRecord is one line of the feedback file: when the post came, the
 // browser's User-Agent, and the body exactly as sent, as a string.
@@ -82,8 +78,8 @@ func (f *feedback) directorKey() ([]byte, error) {
 		return nil, err
 	}
 	key := bytes.TrimSpace(b)
-	if len(key) < minDirectorKey {
-		return nil, fmt.Errorf("%s holds a key shorter than %d bytes", f.keyFile, minDirectorKey)
+	if len(key) == 0 {
+		return nil, fmt.Errorf("%s holds no key", f.keyFile)
 	}
 	return key, nil
 }
