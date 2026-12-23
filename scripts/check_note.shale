@@ -1,5 +1,6 @@
 -- check_note.shale: refuses a .note whose diagrams a reader can't read at a
--- glance. The note is parsed by render-note, the renderer the server runs, so
+-- glance, or that keeps an escape in its text (a backslash before a backtick
+-- outside code). The note is parsed by render-note, the renderer the server runs, so
 -- a note that doesn't parse fails with the parser's own line. Each diagram is
 -- then drawn by the page's own viz.js with the page's defaults
 -- (scripts/measure_diagrams.cjs), and its drawing is measured and judged by
@@ -181,12 +182,35 @@ function measures_said(m)
   return m.width_px .. "x" .. m.height_px .. "px, " .. counted(m.nodes, "node") .. ", " .. counted(m.edges, "edge") .. ", " .. counted(m.clusters, "cluster") .. ", longest edge label " .. counted(m.longest_label, "character")
 end
 
+-- The first line outside a code fence holding a backslash before a
+-- backtick, or nil. Such a line is an escape left in the text (a note
+-- written through String.raw keeps every \` it was given), and the page
+-- would show the backslash before each code mark (12-22, note xmas-scene-2a).
+function stray_escape(text)
+  local in_fence = false
+  local n = 0
+  for l in split(text, "\n") do
+    n = n + 1
+    local t = trim(l)
+    if in_fence then
+      if t == "```" then in_fence = false end
+    elseif starts_with(t, "```") then
+      in_fence = true
+    elseif find(l, "\\`") ~= nil then
+      return n
+    end
+  end
+  return nil
+end
+
 -- Every diagram in the note at path, judged: {problem} for a note that
 -- doesn't parse, else {lines, failed, diagrams}, a line a diagram. Prints
 -- nothing, so the self-test can read it.
 function judged(repo, bin, path)
   local name = basename(path)
   local text = read(path)
+  local stray = stray_escape(text)
+  if stray ~= nil then return {problem = name .. ": line " .. stray .. " has a backslash before a backtick, outside code: an escape left in the text"} end
   local p = parsed(bin, text, name)
   if has_key(p, "problem") then return {problem = name .. " doesn't parse: " .. p.problem} end
   local at = diagram_lines(text)
@@ -286,6 +310,13 @@ function self_test(repo)
   local broken = judged(repo, bin, dir .. "/broken.note")
   if not has_key(broken, "problem") or find(broken.problem, "line 3: ") == nil then fail("check_note self_test: the broken note: " .. json_write(broken)) end
   print("ok: " .. broken.problem)
+
+  -- A backslash before a backtick outside code fails, naming its line; in a
+  -- fence it is the code's own.
+  create(dir .. "/stray.note", "# Stray\n\n```\nkept \\` here\n```\n\nSome \\`code\\` here.\n")
+  local stray = judged(repo, bin, dir .. "/stray.note")
+  if not has_key(stray, "problem") or find(stray.problem, "line 7 has a backslash before a backtick") == nil then fail("check_note self_test: the stray escape: " .. json_write(stray)) end
+  print("ok: " .. stray.problem)
 
   -- check stops on a failing note, and passes a good one.
   if attempt(check, repo, dir .. "/nodes.note").ok then fail("check_note self_test: check passed a failing note") end
