@@ -29,7 +29,9 @@
 ## In text, `**` marks bold, `*` italics, a backtick code, and
 ## `[label](target)` a link to a note by its name or to an `http://` or
 ## `https://` address. A style holds only words and code. There are no
-## escapes, so a lone `*` is an unclosed style. A line that would start a
+## escapes, so a lone `*` is an unclosed style. There is no HTML: a `<`
+## before a letter, `/` or `!` outside code starts a tag, which the page
+## would show as text, so it is refused. A line that would start a
 ## block, written straight after a paragraph's line, is refused rather than
 ## read as words: it needs a blank line before it.
 import Block
@@ -71,6 +73,7 @@ Parse := [].{
 		NotAnImageLine,
 		NoImageDescription,
 		NotAnImageFile({ file : Str, problem : ImageFile.Problem }),
+		HtmlTag,
 	]
 
 	## The note this source holds.
@@ -127,6 +130,7 @@ Parse := [].{
 				NotAnImageFile({ file, problem: InAFolder }) => "`${file}` names a folder; an image is a file beside the note, named with no `/`"
 				NotAnImageFile({ file, problem: NotAPicture }) => "`${file}` isn't a picture: an image's file ends `.png`, `.jpg` or `.svg`"
 				NotAnImageFile({ file, problem: NotAName }) => "`${file}` isn't a picture's name: before its extension come lowercase letters, digits and hyphens, starting with a letter or a digit"
+				HtmlTag => "a note holds no HTML, so a `<` before a letter, `/` or `!` must be inside code; a table is `|` lines"
 			}
 		"line ${line.to_str()}: ${why}"
 	}
@@ -424,6 +428,9 @@ image_at = |lines, at| {
 	}
 	if description.is_empty() {
 		return Err({ line: line.number, fault: NoImageDescription })
+	}
+	if holds_tag(description) {
+		return Err({ line: line.number, fault: HtmlTag })
 	}
 	file = ImageFile.from_str(inner) ? |problem| { line: line.number, fault: NotAnImageFile({ file: inner, problem }) }
 	Ok({ block: Block.Image({ file, description }), after: at + 1 })
@@ -728,6 +735,8 @@ scanned_spans = |words, line| {
 			$pieces = []
 			$inside = InWords
 			$i = close + 1
+		} else if tag_starts_at(bytes, $i) {
+			return Err({ line, fault: HtmlTag })
 		} else {
 			$plain = $plain.append(c)
 			$i = $i + 1
@@ -739,6 +748,28 @@ scanned_spans = |words, line| {
 		InItalic => Err({ line, fault: UnclosedStyle })
 		InLabel => Err({ line, fault: UnclosedLink })
 	}
+}
+
+## Whether an HTML tag starts at byte `i`: a `<`, then a letter, `/` or `!`.
+tag_starts_at : List(U8), U64 -> Bool
+tag_starts_at = |bytes, i|
+	match (bytes.get(i), bytes.get(i + 1)) {
+		(Ok('<'), Ok(b)) => (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b == '/' or b == '!'
+		_ => False
+	}
+
+## Whether an HTML tag starts anywhere in the words.
+holds_tag : Str -> Bool
+holds_tag = |words| {
+	bytes = words.to_utf8()
+	var $i = 0
+	while $i < bytes.len() {
+		if tag_starts_at(bytes, $i) {
+			return True
+		}
+		$i = $i + 1
+	}
+	False
 }
 
 with_plain : List(RawPiece), List(U8) -> List(RawPiece)
@@ -870,6 +901,19 @@ expect fault_of("# T\n\n![A](..png)\n") == Err({
 	line: 3,
 	fault: NotAnImageFile({ file: "..png", problem: NotAName }),
 })
+
+# Steve 12-22, raw HTML shown as text in a note: "we need to make this foolproof".
+expect fault_of("# T\n\n<table><tr><td>a</td></tr></table>\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\nWords, then\n</td> on the next line.\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\nA <!-- note --> here.\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\n## A <b>heading</b>\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\n| a |\n|---|\n| <br> |\n") == Err({ line: 5, fault: HtmlTag })
+expect fault_of("# T\n\n> A <i>quote</i>.\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\n- a <b>point</b>\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\n**A <b>lead</b>** and more.\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\n![A <b>sun</b>](sun.png)\n") == Err({ line: 3, fault: HtmlTag })
+expect fault_of("# T\n\nA `<table>` and `Array<T>` in code, a < b, a <= b, x<3, a <- b and a trailing <\n") == Ok({})
+expect fault_of("# T\n\n```\n<table></table>\n```\n") == Ok({})
 
 # The image block holds the file and the description as written, trimmed.
 expect

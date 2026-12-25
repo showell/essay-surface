@@ -341,7 +341,7 @@ page_of = |source|
 
 every_kind : Str
 every_kind =
-	\\# A `t` & <u>
+	\\# A `t` & < u >
 	\\
 	\\*2026-11-14. For [you](https://a.org/?x=1&y=2).*
 	\\
@@ -379,17 +379,17 @@ every_kind =
 	\\|---|---|
 	\\| 1 & 2 | [x](https://x.org) |
 	\\
-	\\![The "sun" & <sky>](sun-2.png)
+	\\![The "sun" & < sky >](sun-2.png)
 	\\
 	\\---
 	\\
 	\\End.
 
-expect page_of(every_kind).title == "A t &amp; &lt;u&gt;"
+expect page_of(every_kind).title == "A t &amp; &lt; u &gt;"
 expect
 	page_of(every_kind).body
 		==
-		\\<h1 data-c="0">A <code>t</code> &amp; &lt;u&gt;</h1>
+		\\<h1 data-c="0">A <code>t</code> &amp; &lt; u &gt;</h1>
 		\\<p class="subtitle" data-c="1">2026-11-14. For <a href="https://a.org/?x=1&amp;y=2">you</a>.</p>
 		\\<p data-c="2"><strong>Lead.</strong> Then <em>words</em> and <a href="/notes/other-note">a note</a>.</p>
 		\\<h2 data-c="3">Section</h2>
@@ -419,12 +419,12 @@ expect
 		\\<tbody>
 		\\<tr><td>1 &amp; 2</td><td><a href="https://x.org">x</a></td></tr>
 		\\</tbody></table></div>
-		\\<figure class="image" data-c="15"><img src="/notes/sun-2.png" alt="The &quot;sun&quot; &amp; &lt;sky&gt;"><figcaption>The &quot;sun&quot; &amp; &lt;sky&gt;</figcaption></figure>
+		\\<figure class="image" data-c="15"><img src="/notes/sun-2.png" alt="The &quot;sun&quot; &amp; &lt; sky &gt;"><figcaption>The &quot;sun&quot; &amp; &lt; sky &gt;</figcaption></figure>
 		\\<hr>
 		\\<p data-c="16">End.</p>
 		\\
 expect page_of(every_kind).blocks.map(|block| block.text) == [
-	"A t & <u>",
+	"A t & < u >",
 	"2026-11-14. For you.",
 	"Lead. Then words and a note.",
 	"Section",
@@ -439,7 +439,7 @@ expect page_of(every_kind).blocks.map(|block| block.text) == [
 	"x := 1",
 	"digraph { a -> \"b\" }",
 	"a|b | B\n1 & 2 | x",
-	"The \"sun\" & <sky> (sun-2.png)",
+	"The \"sun\" & < sky > (sun-2.png)",
 	"End.",
 ]
 expect page_of(every_kind).diagram_count == 1
