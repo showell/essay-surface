@@ -73,6 +73,17 @@ function rel_argv(t)
   return rel_with_books(t, {real(under(t.data, "bin/essay-surface")), "-notes", real(under(t.data, "notes")), "-addr", "0.0.0.0:" .. t.port, "-accounts", real(under(t.data, "accounts"))})
 end
 
+-- The address the server listens on: its argv's -addr.
+function rel_listen_addr(t)
+  local argv = rel_argv(t)
+  local i = 1
+  while i < #argv do
+    if argv[i] == "-addr" then return argv[i + 1] end
+    i = i + 1
+  end
+  fail("release: the server's argv has no -addr")
+end
+
 -- The running servers on this data folder: the binary with its notes, the
 -- words every shape starts with, whatever flags follow (a release that
 -- changes them must still find the server it replaces).
@@ -464,7 +475,7 @@ if done.ok then
   local rollback_cmd = "cd " .. real(".") .. " && shale repos:essay-surface/scripts/release.shale data=" .. t.data .. " port=" .. t.port .. " rollback=1"
   local said = "RELEASED"
   if t.rollback then said = "ROLLED BACK, as asked" end
-  print(said .. ": running " .. rel_commit(t, "") .. " on " .. t.addr .. "; to roll back to " .. rel_commit(t, ".prev") .. ": " .. rollback_cmd)
+  print(said .. ": running " .. rel_commit(t, "") .. " on " .. rel_listen_addr(t) .. "; to roll back to " .. rel_commit(t, ".prev") .. ": " .. rollback_cmd)
 else
   print("FAILED: " .. done.error)
   local back = attempt(rel_put_back, t, before)
@@ -473,5 +484,5 @@ else
     fail("NOT RUNNING AS BEFORE: see " .. t.dir .. "; the old binary is bin/essay-surface.prev or bin/essay-surface, its comments in " .. t.dir .. "/comments")
   end
   for l in back.value do print(l) end
-  fail("ROLLED BACK: running " .. rel_commit(t, "") .. " on " .. t.addr .. ", as before; the release failed: " .. done.error)
+  fail("ROLLED BACK: running " .. rel_commit(t, "") .. " on " .. rel_listen_addr(t) .. ", as before; the release failed: " .. done.error)
 end
