@@ -9,7 +9,7 @@ The pages are made for, and checked in, a desktop browser.
 
 The scripts are [Shale](https://github.com/showell/shale), a small scripting language for working on code.
 
-Notes are transient. A live data folder's notes stay out of every repo, and `scripts/prune_notes.shale` keeps only the newest 20, removing the rest with their comments. A note that drafts something durable is promoted to its own repo before it rolls off. The notes in this repo's `notes/` are samples for the tests.
+Notes are transient. A live data folder's notes stay out of every repo, and `scripts/prune_notes.shale` keeps only each author's newest 20 (a note's byline names its author, Claude or Gemini), removing the rest with their comments. A note that drafts something durable is promoted to its own repo before it rolls off. The notes in this repo's `notes/` are samples for the tests.
 
 Two checks, run from the repo root:
 

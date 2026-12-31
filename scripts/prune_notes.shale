@@ -3,15 +3,23 @@
 -- them long. A note that drafts something durable is promoted to its repo
 -- before it rolls off; this script never asks.
 --
--- A note is a `.md` or `.note` file directly in notes/. The `keep` newest by
--- modified time stay (a tie goes to the name that sorts first). Every other
--- file in notes/ (an image, a patch) is an attachment: it stays while a kept
--- note's text names it, and goes otherwise. A comment file,
+-- A note is a `.md` or `.note` file directly in notes/. Two agents write
+-- notes (Steve 2026-12-31: "a little 'by Claude' can avoid confusion"), so
+-- a note names its author in its first italic line (one starting with
+-- `*`), as "by Claude" or "written by Gemini" anywhere in it (`*by Claude*`,
+-- or Gemini's `*12-30, written by Gemini. ...*`), and a prune is one author's:
+-- `author=` (claude or gemini) is required, and only that author's notes
+-- are pruned. Of those, the `keep` newest by modified time stay (a tie goes
+-- to the name that sorts first); the other author's notes always stay, and
+-- so does a note with no byline, each named on a line of its own so its
+-- author can add one. Every other file in notes/ (an image, a patch) is an
+-- attachment: it stays while a remaining note's text names it, and goes
+-- otherwise. A comment file,
 -- comments/<file>.jsonl, goes when its note does, and so does one whose note
 -- is already gone. Each removal is one printed line; dry=1 prints them and
 -- removes nothing.
 --
---   shale repos:essay-surface/scripts/prune_notes.shale
+--   shale repos:essay-surface/scripts/prune_notes.shale author=claude
 --   ... keep=20 dry=1
 --   ... data=<folder or mount:>   another data folder than the `essays:` mount
 --   ... self_test=1     its plants, in a scratch folder, then nothing else
@@ -27,9 +35,24 @@ function is_note(name)
   return ends_with(name, ".md") or ends_with(name, ".note")
 end
 
+const AUTHORS = {Claude = "claude", Gemini = "gemini"}
+
+-- The note's author from its first italic line, or "" when it names none.
+function author_of(text)
+  for line in lines(text) do
+    if starts_with(trim(line), "*") then
+      local m = re_find(line, "\\bby ([A-Z][a-z]+)\\b")
+      if m ~= nil and has_key(AUTHORS, m.group) then return AUTHORS[m.group] end
+      return ""
+    end
+  end
+  return ""
+end
+
 -- What a prune of `data` would do: {kept, removed}, each a list of paths.
-function plan_prune(data, keep)
+function plan_prune(data, keep, author)
   if keep < 1 then fail("prune_notes: keep must be at least 1, not " .. keep) end
+  if author ~= "claude" and author ~= "gemini" then fail("prune_notes: give author=claude or author=gemini: a prune is one author's notes") end
   local notes_dir = under(data, "notes")
   local comments_dir = under(data, "comments")
   if not exists(notes_dir) then fail("prune_notes: no notes folder at " .. notes_dir) end
@@ -38,7 +61,7 @@ function plan_prune(data, keep)
   for e in walk_all(notes_dir, {depth = 1, kind = "file"}) do
     local name = basename(e.path)
     if is_note(name) then
-      push(notes, {name = name, path = e.path, modified = stat(e.path).modified})
+      push(notes, {name = name, path = e.path, modified = stat(e.path).modified, author = author_of(read(e.path))})
     else
       push(attachments, {name = name, path = e.path})
     end
@@ -47,12 +70,19 @@ function plan_prune(data, keep)
   sort(notes, "modified", "desc")
   local kept = {}
   local removed = {}
+  local unsigned = {}
   local kept_names = {}
   local kept_text = ""
   local i = 0
   for n in notes do
-    i = i + 1
-    if i <= keep then
+    local stays = true
+    if n.author == author then
+      i = i + 1
+      stays = i <= keep
+    elseif n.author == "" then
+      push(unsigned, n.path)
+    end
+    if stays then
       push(kept, n.path)
       kept_names[n.name] = true
       kept_text = kept_text .. read(n.path) .. "\n"
@@ -75,11 +105,13 @@ function plan_prune(data, keep)
       if has_key(kept_names, note) then push(kept, c) else push(removed, c) end
     end
   end
-  return {kept = kept, removed = removed}
+  sort(unsigned)
+  return {kept = kept, removed = removed, unsigned = unsigned}
 end
 
-function prune(data, keep, dry)
-  local p = plan_prune(data, keep)
+function prune(data, keep, dry, author)
+  local p = plan_prune(data, keep, author)
+  for path in p.unsigned do print("no byline, kept: " .. path) end
   for path in p.removed do
     if dry then print("would remove " .. path) else remove(path) print("removed " .. path) end
   end
@@ -107,11 +139,15 @@ function self_test()
   local c = root .. "/comments"
   mkdir(n)
   mkdir(c)
-  -- Three notes by age, a tie between the two newest, an image the newest
-  -- names, an image only the oldest names, and a patch nothing names.
-  plant(n, "b-new.note", "new, shows keep.png\n", "2026-11-15 12:00")
-  plant(n, "a-new.md", "tied with b-new\n", "2026-11-15 12:00")
-  plant(n, "old.md", "names old.png\n", "2026-11-01 12:00")
+  -- Claude's three notes by age, a tie between the two newest, an image the
+  -- newest names, an image only the oldest names, and a patch nothing names;
+  -- an old note of Gemini's and an old one with no byline, which a prune of
+  -- Claude's notes keeps.
+  plant(n, "b-new.note", "# B\n\n*by Claude*\n\nnew, shows keep.png\n", "2026-11-15 12:00")
+  plant(n, "a-new.md", "# A\n\n*by Claude*\n\ntied with b-new\n", "2026-11-15 12:00")
+  plant(n, "old.md", "# Old\n\n*by Claude*\n\nnames old.png\n", "2026-11-01 12:00")
+  plant(n, "theirs.note", "# Theirs\n\n*12-30, written by Gemini. A sketch.*\n\nolder still\n", "2026-10-01 12:00")
+  plant(n, "unsigned.note", "# Unsigned\n\nno byline\n", "2026-10-01 12:00")
   plant(n, "keep.png", "png", "2026-10-01 12:00")
   plant(n, "old.png", "png", "2026-10-01 12:00")
   plant(n, "loose.patch", "patch", "2026-10-01 12:00")
@@ -119,30 +155,37 @@ function self_test()
   plant(c, "old.md.jsonl", "{}\n", "2026-11-01 12:00")
   plant(c, "gone.md.jsonl", "{}\n", "2026-11-01 12:00")
 
-  -- keep=2: both tied newest stay, the old note and everything only it needs go.
-  local p = plan_prune(root, 2)
-  expect_same("kept at keep=2", p.kept, {n .. "/a-new.md", n .. "/b-new.note", n .. "/keep.png", c .. "/b-new.note.jsonl"})
+  -- keep=2: both tied newest stay, the old note and everything only it needs go; Gemini's and the unsigned stay.
+  local p = plan_prune(root, 2, "claude")
+  expect_same("kept at keep=2", p.kept, {n .. "/a-new.md", n .. "/b-new.note", n .. "/theirs.note", n .. "/unsigned.note", n .. "/keep.png", c .. "/b-new.note.jsonl"})
   expect_same("removed at keep=2", p.removed, {n .. "/old.md", n .. "/loose.patch", n .. "/old.png", c .. "/gone.md.jsonl", c .. "/old.md.jsonl"})
+  expect_same("unsigned at keep=2", p.unsigned, {n .. "/unsigned.note"})
 
   -- keep=1: the tie goes to the name that sorts first, so b-new and its comment go.
-  local p1 = plan_prune(root, 1)
-  expect_same("kept at keep=1", p1.kept, {n .. "/a-new.md"})
+  local p1 = plan_prune(root, 1, "claude")
+  expect_same("kept at keep=1", p1.kept, {n .. "/a-new.md", n .. "/theirs.note", n .. "/unsigned.note"})
 
   -- keep=9: every note stays, so only the unnamed patch and the orphan comment go.
-  local p9 = plan_prune(root, 9)
+  local p9 = plan_prune(root, 9, "claude")
   expect_same("removed at keep=9", p9.removed, {n .. "/loose.patch", c .. "/gone.md.jsonl"})
 
+  -- A prune of Gemini's notes at keep=1 keeps every one of Claude's.
+  local pg = plan_prune(root, 1, "gemini")
+  expect_same("removed of gemini's at keep=1", pg.removed, {n .. "/loose.patch", c .. "/gone.md.jsonl"})
+
   -- A dry run removes nothing; a real one removes exactly the plan.
-  prune(root, 2, true)
+  prune(root, 2, true, "claude")
   if not exists(n .. "/old.md") then fail("prune_notes self_test: a dry run removed a file") end
-  prune(root, 2, false)
+  prune(root, 2, false, "claude")
   for path in p.removed do if exists(path) then fail("prune_notes self_test: still there: " .. path) end end
   for path in p.kept do if not exists(path) then fail("prune_notes self_test: removed a kept file: " .. path) end end
 
-  -- keep=0 and a folder with no notes/ are refused.
-  local r0 = attempt(plan_prune, root, 0)
+  -- keep=0, no author and a folder with no notes/ are refused.
+  local r0 = attempt(plan_prune, root, 0, "claude")
   if r0.ok then fail("prune_notes self_test: keep=0 was not refused") end
-  local rn = attempt(plan_prune, root .. "/comments", 2)
+  local ra = attempt(plan_prune, root, 2, "")
+  if ra.ok then fail("prune_notes self_test: no author was not refused") end
+  local rn = attempt(plan_prune, root .. "/comments", 2, "claude")
   if rn.ok then fail("prune_notes self_test: a folder with no notes/ was not refused") end
 
   remove_tree(root)
@@ -152,10 +195,10 @@ function self_test()
   mkdir(big .. "/notes")
   local i = 1
   while i <= 300 do
-    create(big .. "/notes/n" .. (1000 + i) .. ".md", "x\n")
+    create(big .. "/notes/n" .. (1000 + i) .. ".md", "*by Claude*\n")
     i = i + 1
   end
-  local pb = plan_prune(big, 20)
+  local pb = plan_prune(big, 20, "claude")
   if #pb.kept ~= 20 or #pb.removed ~= 280 then fail("prune_notes self_test: 300 notes at keep=20 gave " .. #pb.kept .. " kept, " .. #pb.removed .. " removed") end
   remove_tree(big)
   print("prune_notes self_test: PASS")
@@ -164,8 +207,9 @@ end
 local data = arg("data", "essays:")
 local keep = arg("keep", 20)
 local dry = arg("dry", false)
+local author = arg("author", "")
 if arg("self_test", false) then
   self_test()
 else
-  prune(data, keep, dry)
+  prune(data, keep, dry, author)
 end
