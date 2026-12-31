@@ -5,7 +5,10 @@
 -- then drawn by the page's own viz.js with the page's defaults
 -- (scripts/measure_diagrams.cjs), and its drawing is measured and judged by
 -- the limits below. It prints one PASS or FAIL line a diagram, with what it
--- measured, and fails naming the note when any diagram fails.
+-- measured, fails naming the note when any diagram fails, and on PASS prints
+-- the note's external URL (from `<data>/public_url` or `<data>/server.log`
+-- with `hostname -I`) so the agent hands the reader the external link rather
+-- than localhost.
 --
 --   shale repos:essay-surface/scripts/check_note.shale note=NAME.note
 --   ... data=<folder or mount:>   another data folder than the `essays:` mount
@@ -234,13 +237,63 @@ function judged(repo, bin, path)
   return {lines = out, failed = failed, diagrams = #ms}
 end
 
-function check(repo, path)
+-- The data folder's `sub` folder or file: a mount's name joins with no slash.
+function in_data(data, sub)
+  if ends_with(data, ":") then return data .. sub end
+  return data .. "/" .. sub
+end
+
+-- The server's external base URL for a data folder, or nil if unknown:
+-- `<data>/public_url` if present (trailing slash trimmed), else the last
+-- `listening on http://...` line in `<data>/server.log`, replacing a wildcard
+-- host (`0.0.0.0` or empty) with the box's first address from `hostname -I`.
+function external_base(data, host_ip)
+  local pub = in_data(data, "public_url")
+  if exists(pub) then
+    local url = trim(read(pub))
+    while ends_with(url, "/") do url = sub(url, 1, #url - 1) end
+    if url ~= "" then return url end
+  end
+  local log_path = in_data(data, "server.log")
+  if not exists(log_path) then return nil end
+  local listen = nil
+  for l in lines(read(log_path)) do
+    local m = re_find(l, "listening on (https?://[^/ ]+)")
+    if m ~= nil then listen = m.group end
+  end
+  if listen == nil then return nil end
+  local port_m = re_find(listen, "^https?://0\\.0\\.0\\.0:([0-9]+)$")
+  if port_m == nil then port_m = re_find(listen, "^https?://:([0-9]+)$") end
+  if port_m ~= nil then
+    local ip = host_ip
+    if ip == nil then
+      local r = run({"hostname", "-I"}, {timeout_ms = 5000, whole = 1024})
+      if r.code == 0 then
+        local parts = split(trim(r.out), " ")
+        if #parts > 0 and parts[1] ~= "" then ip = parts[1] end
+      end
+    end
+    if ip == nil then return nil end
+    local scheme = "http"
+    if starts_with(listen, "https://") then scheme = "https" end
+    return scheme .. "://" .. ip .. ":" .. port_m.group
+  end
+  return listen
+end
+
+function check(repo, path, data)
   local j = judged(repo, renderer(repo), path)
   if has_key(j, "problem") then fail("check_note: " .. j.problem) end
   for l in j.lines do print(l) end
   local name = basename(path)
   if j.failed > 0 then fail("check_note: " .. name .. ": " .. j.failed .. " of " .. counted(j.diagrams, "diagram") .. " can't be read at a glance") end
   print("check_note: " .. name .. ": PASS, " .. counted(j.diagrams, "diagram"))
+  if data ~= nil then
+    local base = external_base(data, nil)
+    if base ~= nil then
+      print("check_note: external URL to give the reader: " .. base .. "/notes/" .. name)
+    end
+  end
 end
 
 -- A planted note holding one diagram.
@@ -319,17 +372,23 @@ function self_test(repo)
   print("ok: " .. stray.problem)
 
   -- check stops on a failing note, and passes a good one.
-  if attempt(check, repo, dir .. "/nodes.note").ok then fail("check_note self_test: check passed a failing note") end
-  if not attempt(check, repo, dir .. "/small.note").ok then fail("check_note self_test: check failed the small note") end
+  if attempt(check, repo, dir .. "/nodes.note", nil).ok then fail("check_note self_test: check passed a failing note") end
+  if not attempt(check, repo, dir .. "/small.note", nil).ok then fail("check_note self_test: check failed the small note") end
+
+  -- External URL discovery: none without server.log/public_url, wildcard host
+  -- resolved to host_ip from server.log, and public_url overrides server.log.
+  if external_base(dir, "203.0.113.9") ~= nil then fail("check_note self_test: empty data folder gave an external URL") end
+  create(dir .. "/server.log", "2026/12/25 01:46:26 listening on http://0.0.0.0:9301/\n")
+  local from_log = external_base(dir, "203.0.113.9")
+  if from_log ~= "http://203.0.113.9:9301" then fail("check_note self_test: server.log gave " .. tostring(from_log)) end
+  print("ok: external URL from server.log -> " .. from_log)
+  create(dir .. "/public_url", "https://notes.example.com/\n")
+  local from_pub = external_base(dir, "203.0.113.9")
+  if from_pub ~= "https://notes.example.com" then fail("check_note self_test: public_url gave " .. tostring(from_pub)) end
+  print("ok: external URL from public_url -> " .. from_pub)
 
   remove_tree(dir)
   print("check_note self_test: PASS")
-end
-
--- The data folder's `sub` folder or file: a mount's name joins with no slash.
-function in_data(data, sub)
-  if ends_with(data, ":") then return data .. sub end
-  return data .. "/" .. sub
 end
 
 -- Under Landlock a run rooted at the home folder can start no program, since
@@ -346,5 +405,5 @@ else
   local path = in_data(data, "notes/" .. note)
   if not exists(path) then fail("check_note: no note at " .. path) end
   if not ends_with(note, ".note") then fail("check_note: " .. note .. " isn't a .note") end
-  check(repo, path)
+  check(repo, path, data)
 end
