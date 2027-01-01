@@ -386,6 +386,18 @@ every_kind =
 	\\End.
 
 expect page_of(every_kind).title == "A t &amp; &lt; u &gt;"
+
+# Steve 2027-01-01: "We should have a way that urls are linkable in notes". A
+# bare address links to itself, in words or alone in code, but not inside a
+# style or a heading, which hold no link.
+autolinked : Str
+autolinked = "# T\n\nSee https://a.org/x. Or `https://b.org`, (https://c.org), `x https://d.org` and **https://e.org**.\n\n## At https://f.org\n"
+
+expect page_of(autolinked).body.contains("See <a href=\"https://a.org/x\">https://a.org/x</a>. Or ")
+expect page_of(autolinked).body.contains("<a href=\"https://b.org\"><code>https://b.org</code></a>, (")
+expect page_of(autolinked).body.contains("(<a href=\"https://c.org\">https://c.org</a>), ")
+expect page_of(autolinked).body.contains("<code>x https://d.org</code> and <strong>https://e.org</strong>.")
+expect page_of(autolinked).body.contains(">At https://f.org</h2>")
 expect
 	page_of(every_kind).body
 		==

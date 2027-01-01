@@ -28,7 +28,8 @@
 ##
 ## In text, `**` marks bold, `*` italics, a backtick code, and
 ## `[label](target)` a link to a note by its name or to an `http://` or
-## `https://` address. A style holds only words and code. There are no
+## `https://` address; a bare address in plain words, or alone in code, is a
+## link to itself. A style holds only words and code. There are no
 ## escapes, so a lone `*` is an unclosed style. There is no HTML: a `<`
 ## before a letter, `/` or `!` outside code starts a tag, which the page
 ## would show as text, so it is refused. A line that would start a
@@ -616,22 +617,111 @@ text_of = |raw_spans, line| {
 	for span in raw_spans {
 		read =
 			match span {
-				Unstyled(pieces) => Unstyled(phrase_of(pieces, line)?)
-				Bold(pieces) => Strong(phrase_of(pieces, line)?)
-				Italic(pieces) => Emphasis(phrase_of(pieces, line)?)
-				LinkTo({ label_pieces, target }) => Link({
-					label: phrase_of(label_pieces, line)?,
-					target: target_of(target, line)?,
-				})
+				Unstyled(pieces) => unstyled_spans(pieces, line)?
+				Bold(pieces) => [Strong(phrase_of(pieces, line)?)]
+				Italic(pieces) => [Emphasis(phrase_of(pieces, line)?)]
+				LinkTo({ label_pieces, target }) => [
+					Link({
+						label: phrase_of(label_pieces, line)?,
+						target: target_of(target, line)?,
+					}),
+				]
 			}
-		$spans = $spans.append(read)
+		$spans = $spans.concat(read)
 	}
 	match Text.from_spans($spans) {
 		Ok(text) => Ok(text)
 		Err(EmptyText) => Err({ line, fault: EmptyStyle })
-		Err(UnstyledTwice) => crash "Parse.text_of: the scanner never puts two runs of words side by side"
+		Err(UnstyledTwice) => crash "Parse.text_of: the scanner never puts two runs of words side by side, and unstyled_spans parts one only at a link"
 	}
 }
+
+## An unstyled run's spans: its words and code as written, but for each web
+## address in it, a link to itself. An address is a word of the words (a `(`
+## may open it, and `.`, `,`, `;`, `:`, `!`, `?` or `)` close it, as
+## prose puts them around an address), or a code span holding one and nothing
+## else. So a note names a page without writing `[label](target)` around it
+## (Steve 2027-01-01: "We should have a way that urls are linkable in notes").
+unstyled_spans : List(RawPiece), U64 -> Try(List(Text.Span), Parse.Problem)
+unstyled_spans = |pieces, line| {
+	var $spans = []
+	var $run = []
+	for piece in pieces {
+		match piece {
+			CodeText(code) =>
+				match WebAddress.from_str(code) {
+					Ok(address) => {
+						$spans = with_run($spans, $run, line)?
+						$run = []
+						$spans = $spans.append(Link({ label: phrase_of([CodeText(code)], line)?, target: Web(address) }))
+					}
+					Err(NotAWebAddress) => {
+						$run = $run.append(piece)
+					}
+				}
+			Words(words) => {
+				var $first = True
+				for token in words.split_on(" ") {
+					if !$first {
+						$run = $run.append(Words(" "))
+					}
+					$first = False
+					parts = address_parts(token)
+					match WebAddress.from_str(parts.core) {
+						Ok(address) => {
+							if !parts.before.is_empty() {
+								$run = $run.append(Words(parts.before))
+							}
+							$spans = with_run($spans, $run, line)?
+							$run = []
+							$spans = $spans.append(Link({ label: phrase_of([Words(parts.core)], line)?, target: Web(address) }))
+							if !parts.after.is_empty() {
+								$run = $run.append(Words(parts.after))
+							}
+						}
+						Err(NotAWebAddress) => {
+							$run = $run.append(Words(token))
+						}
+					}
+				}
+			}
+		}
+	}
+	with_run($spans, $run, line)
+}
+
+## The spans with the run of words and code so far after them, as one
+## unstyled span, when the run holds anything.
+with_run : List(Text.Span), List(RawPiece), U64 -> Try(List(Text.Span), Parse.Problem)
+with_run = |spans, run, line|
+	if run.is_empty() {
+		Ok(spans)
+	} else {
+		Ok(spans.append(Unstyled(phrase_of(run, line)?)))
+	}
+
+## A word as the bytes before an address in it, the address, and the bytes
+## after: the `(`s that open it and the closing marks that end it.
+address_parts : Str -> { before : Str, core : Str, after : Str }
+address_parts = |token| {
+	bytes = token.to_utf8()
+	var $start = 0
+	while $start < bytes.len() and byte_at(bytes, $start) == '(' {
+		$start = $start + 1
+	}
+	var $end = bytes.len()
+	while $end > $start and closes_address(byte_at(bytes, $end - 1)) {
+		$end = $end - 1
+	}
+	{
+		before: utf8(bytes.sublist({ start: 0, len: $start })),
+		core: utf8(bytes.sublist({ start: $start, len: $end - $start })),
+		after: utf8(bytes.sublist({ start: $end, len: bytes.len() - $end })),
+	}
+}
+
+closes_address : U8 -> Bool
+closes_address = |b| b == '.' or b == ',' or b == ';' or b == ':' or b == '!' or b == '?' or b == ')'
 
 target_of : Str, U64 -> Try(Text.Target, Parse.Problem)
 target_of = |target, line|
