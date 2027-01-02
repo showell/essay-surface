@@ -17,7 +17,8 @@
 -- render-note is built here first when it is missing or older than format/.
 -- The script finds the repo as its root when run there (the commit check
 -- runs its self-test so), and through the repos: mount otherwise.
--- budget: steps=50000000
+-- A long note (about 35 KB and up) renders past the 16 MiB arena unset.
+-- budget: steps=50000000 arena_bytes=100000000
 
 -- The note's column, measured from the CSS. server.go's `main` is
 -- `max-width:42rem` with `padding:1.5rem 1rem 4rem` under
